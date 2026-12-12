@@ -59,6 +59,7 @@ elif [[ "${1:-}" = "status" ]]; then
     SWAP_BASE=$(systemd-swap config swapfile_path)
     SWAP_BASE=${SWAP_BASE#swapfile_path=}
     SWAP_BASE=${SWAP_BASE:-/swapfile}
+    [[ $SWAP_BASE == /* ]] || { echo "Error: swapfile_path is not an absolute path: $SWAP_BASE" >&2; exit 1; }
     FSTYPE=$(findmnt -n -o FSTYPE --target "$SWAP_BASE" 2>/dev/null || echo "unknown")
     echo "  Swap path: $SWAP_BASE"
     echo "  Filesystem: $FSTYPE"

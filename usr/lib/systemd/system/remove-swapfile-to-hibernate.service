@@ -1,6 +1,5 @@
 [Unit]
 Description=Cleanup swapfile after hibernate resume
-ConditionPathExists=/swapfile/hibernate
 After=local-fs.target
 
 [Service]

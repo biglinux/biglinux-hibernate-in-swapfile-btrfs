@@ -56,11 +56,9 @@ elif [[ "${1:-}" = "status" ]]; then
     echo "  Resume hook: $resume_hook"
 
     # Detect filesystem
-    SWAP_BASE="/swapfile"
-    if [[ -f /etc/systemd/swap.conf ]]; then
-        configured_path=$(grep -E '^swapfile_path=' /etc/systemd/swap.conf 2>/dev/null | tail -1 | cut -d= -f2-)
-        [[ -n "$configured_path" ]] && SWAP_BASE="$configured_path"
-    fi
+    SWAP_BASE=$(systemd-swap config swapfile_path)
+    SWAP_BASE=${SWAP_BASE#swapfile_path=}
+    SWAP_BASE=${SWAP_BASE:-/swapfile}
     FSTYPE=$(findmnt -n -o FSTYPE --target "$SWAP_BASE" 2>/dev/null || echo "unknown")
     echo "  Swap path: $SWAP_BASE"
     echo "  Filesystem: $FSTYPE"

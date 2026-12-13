@@ -1,0 +1,8 @@
+# The cleanup unit also runs after each hibernation: an upgrade refreshes the
+# links of a system that has it enabled.
+post_upgrade() {
+	if systemctl is-enabled -q remove-swapfile-to-hibernate.service 2>/dev/null; then
+		systemctl reenable remove-swapfile-to-hibernate.service
+	fi
+	return 0
+}

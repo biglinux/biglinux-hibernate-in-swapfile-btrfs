@@ -11,7 +11,8 @@ if ! flock -n 9; then
     exit 1
 fi
 
-# Cleanup after hibernate resume: remove temporary swapfile, restore swap management
+# Cleanup after a hibernation, resumed or failed, and at every start: remove the
+# hibernate file and the resume parameters that point at it.
 
 # The daemon is the one reader of swap.conf and its drop-ins.
 SWAP_BASE=$(systemd-swap config swapfile_path)
@@ -20,7 +21,6 @@ SWAP_BASE=${SWAP_BASE:-/swapfile}
 [[ $SWAP_BASE == /* ]] || { echo "Error: swapfile_path is not an absolute path: $SWAP_BASE" >&2; exit 1; }
 
 HIBERNATE_FILE="${SWAP_BASE}/hibernate"
-# Runs at every start: only a resume leaves the file behind.
 [[ -e $HIBERNATE_FILE ]] || exit 0
 
 swapoff "$HIBERNATE_FILE" 2>/dev/null || true
@@ -44,8 +44,5 @@ echo 0:0 > /sys/power/resume 2>/dev/null || true
 
 # Last: the file is what makes the next start retry a cleanup that failed.
 rm -f "$HIBERNATE_FILE"
-
-# Restart daemon to restore normal swap management (zram, swapfiles, etc.)
-systemctl restart systemd-swap.service 2>/dev/null || true
 
 echo "Hibernate cleanup complete"

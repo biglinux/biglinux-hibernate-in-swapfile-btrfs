@@ -1,10 +1,10 @@
 [Unit]
 Description=Cleanup swapfile after hibernate resume
-After=local-fs.target
+After=local-fs.target systemd-hibernate.service systemd-suspend-then-hibernate.service
 
 [Service]
 Type=oneshot
 ExecStart=/usr/bin/remove_swapfile_to_hibernate
 
 [Install]
-WantedBy=multi-user.target
+WantedBy=multi-user.target systemd-hibernate.service systemd-suspend-then-hibernate.service

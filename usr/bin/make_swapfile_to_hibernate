@@ -37,8 +37,10 @@ cleanup() {
 }
 trap cleanup ERR EXIT
 
-# Prepare a swapfile for hibernation on btrfs, ext4, or xfs
-# Creates a temporary swap file, sets kernel resume parameters, and patches bootloader
+# Prepare a swapfile for hibernation on btrfs, ext4, or xfs: create it, point
+# the kernel and the bootloader at it. zram and the daemon's swap files stay on:
+# systemd never hibernates into zram, and the kernel writes the image to the
+# swap /sys/power/resume names.
 
 # The daemon is the one reader of swap.conf and its drop-ins.
 SWAP_BASE=$(systemd-swap config swapfile_path)
@@ -54,9 +56,16 @@ FSTYPE=$(findmnt -n -o FSTYPE --target "$SWAP_BASE" 2>/dev/null || echo "unknown
 # Ensure swap directory exists
 mkdir -p "$SWAP_BASE"
 
-# Clean any existing hibernate file
-swapoff "$HIBERNATE_FILE" 2>/dev/null || true
-rm -f "$HIBERNATE_FILE"
+# A file left by an earlier hibernation: unlinking it while still a swap would
+# keep its space until a reboot.
+if [[ -e $HIBERNATE_FILE ]]; then
+    if ! swapoff "$HIBERNATE_FILE" 2>/dev/null &&
+        awk -v file="$HIBERNATE_FILE" '$1 == file {found = 1} END {exit !found}' /proc/swaps; then
+        echo "ERROR: $HIBERNATE_FILE is still in use as swap" >&2
+        exit 1
+    fi
+    rm -f "$HIBERNATE_FILE"
+fi
 
 # Calculate required space: zram used data + kernel image_size with 25% headroom
 zram_used=$(awk '/\/dev\/zram[0-9]/{s+=$4} END{print s+0}' /proc/swaps)
@@ -92,8 +101,7 @@ esac
 CLEANUP_NEEDED=true
 swapon "$HIBERNATE_FILE"
 
-# Every step that can fail comes before other swap is turned off, so a failure
-# leaves the system its swap. --nofsroot drops a btrfs subvolume's [/@swapfile].
+# --nofsroot drops a btrfs subvolume's [/@swapfile].
 resume_dev=$(findmnt -n --nofsroot -o SOURCE --target "$SWAP_BASE" | head -1)
 uuid=$(blkid -s UUID -o value "$resume_dev") || true
 
@@ -140,16 +148,6 @@ fi
 # at the offset already set.
 echo "$file_offset" > /sys/power/resume_offset
 echo "$device_id" > /sys/power/resume
-
-# Disable all zram devices to force hibernate image into the swapfile
-for zram_dev in /dev/zram*; do
-    [[ -b "$zram_dev" ]] && swapoff "$zram_dev" 2>/dev/null || true
-done
-
-# Disable daemon swap files to ensure only the hibernate file is used
-for f in "$SWAP_BASE"/[0-9]*; do
-    [[ -e "$f" ]] && swapoff "$f" 2>/dev/null || true
-done
 
 CLEANUP_NEEDED=false
 echo "Hibernate swap ready: ${HIBERNATE_FILE} ($(( memory_to_hibernate / 1048576 ))M, offset=${file_offset}, fs=${FSTYPE})"

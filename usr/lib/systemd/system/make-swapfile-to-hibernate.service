@@ -8,4 +8,6 @@ TimeoutStartSec=300
 ExecStart=/usr/bin/make_swapfile_to_hibernate
 
 [Install]
-RequiredBy=hibernate.target suspend-then-hibernate.target
+# Required by the sleep services too, so a failure cancels the hibernation
+# instead of letting it pick another swap.
+RequiredBy=hibernate.target suspend-then-hibernate.target systemd-hibernate.service systemd-suspend-then-hibernate.service

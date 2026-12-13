@@ -1,5 +1,5 @@
 [Unit]
-Description=Cleanup swapfile after hibernate resume
+Description=Remove the hibernate swapfile after hibernation and at start
 After=local-fs.target systemd-hibernate.service systemd-suspend-then-hibernate.service
 
 [Service]

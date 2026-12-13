@@ -23,7 +23,13 @@ SWAP_BASE=${SWAP_BASE:-/swapfile}
 HIBERNATE_FILE="${SWAP_BASE}/hibernate"
 [[ -e $HIBERNATE_FILE ]] || exit 0
 
-swapoff "$HIBERNATE_FILE" 2>/dev/null || true
+# A file still in use as swap stays: unlinked, its space would stay taken until
+# a reboot. The next start retries.
+if ! swapoff "$HIBERNATE_FILE" 2>/dev/null &&
+    awk -v file="$(realpath "$HIBERNATE_FILE")" '$1 == file {found = 1} END {exit !found}' /proc/swaps; then
+    echo "Error: $HIBERNATE_FILE is still in use as swap" >&2
+    exit 1
+fi
 
 # Clean resume parameters from GRUB
 if [[ -f /boot/grub/grub.cfg ]]; then

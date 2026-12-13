@@ -1,8 +1,10 @@
-# The cleanup unit also runs after each hibernation: an upgrade refreshes the
-# links of a system that has it enabled.
+# The units are also tied to the sleep services: an upgrade refreshes the links
+# of a system that has them enabled.
 post_upgrade() {
-	if systemctl is-enabled -q remove-swapfile-to-hibernate.service 2>/dev/null; then
-		systemctl reenable remove-swapfile-to-hibernate.service
-	fi
+	for unit in make-swapfile-to-hibernate.service remove-swapfile-to-hibernate.service; do
+		if systemctl is-enabled -q "$unit" 2>/dev/null; then
+			systemctl reenable "$unit"
+		fi
+	done
 	return 0
 }

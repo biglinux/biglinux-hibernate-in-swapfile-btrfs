@@ -67,6 +67,16 @@ elif [[ "${1:-}" = "status" ]]; then
     echo "Hibernate support:"
     echo "  Service: $make_enabled"
     echo "  Resume hook: $resume_hook"
+    if [[ -d /sys/firmware/efi ]]; then
+        echo "  Firmware: UEFI"
+    else
+        echo "  Firmware: BIOS (hibernation needs UEFI)"
+    fi
+    if [[ $(</sys/power/disk) == *'[disabled]'* ]]; then
+        echo "  Kernel: hibernation disabled (lockdown)"
+    else
+        echo "  Kernel: hibernation available"
+    fi
 
     # Detect filesystem
     SWAP_BASE=$(systemd-swap config swapfile_path)

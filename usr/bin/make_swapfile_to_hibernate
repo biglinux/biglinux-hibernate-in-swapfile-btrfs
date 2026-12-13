@@ -60,16 +60,21 @@ mkdir -p "$SWAP_BASE"
 # keep its space until a reboot.
 if [[ -e $HIBERNATE_FILE ]]; then
     if ! swapoff "$HIBERNATE_FILE" 2>/dev/null &&
-        awk -v file="$HIBERNATE_FILE" '$1 == file {found = 1} END {exit !found}' /proc/swaps; then
+        awk -v file="$(realpath "$HIBERNATE_FILE")" '$1 == file {found = 1} END {exit !found}' /proc/swaps; then
         echo "ERROR: $HIBERNATE_FILE is still in use as swap" >&2
         exit 1
     fi
     rm -f "$HIBERNATE_FILE"
 fi
 
-# Calculate required space: zram used data + kernel image_size with 25% headroom
-zram_used=$(awk '/\/dev\/zram[0-9]/{s+=$4} END{print s+0}' /proc/swaps)
-zram_to_hibernate=$(( zram_used * 1024 ))
+# Required space: the RAM zram holds, which the image keeps as it is, plus the
+# kernel's image_size with 25% headroom.
+zram_to_hibernate=0
+for stat in /sys/block/zram*/mm_stat; do
+    [[ -e $stat ]] || continue
+    read -r _ _ used _ <"$stat"
+    zram_to_hibernate=$(( zram_to_hibernate + used ))
+done
 ram_to_hibernate=$(( $(cat /sys/power/image_size) * 5 / 4 ))
 memory_to_hibernate=$(( zram_to_hibernate + ram_to_hibernate ))
 
@@ -128,21 +133,16 @@ if [[ -z "$device_id" ]]; then
     exit 1
 fi
 
-# Patch GRUB if present
+# Point GRUB and systemd-boot at the file, replacing the parameters of an
+# earlier hibernation.
+clear_resume_parameters
 if [[ -f /boot/grub/grub.cfg ]]; then
-    sed -i 's/resume=UUID=[^ ]* resume_offset=[^ ]* //g' /boot/grub/grub.cfg
     sed -i "s|rootflags=|resume=UUID=${uuid} resume_offset=${file_offset} rootflags=|" /boot/grub/grub.cfg
 fi
-
-# Patch systemd-boot if present (kernel-install manages entries in /boot/loader/entries/)
-if [[ -d /boot/loader/entries ]]; then
-    for entry in /boot/loader/entries/*.conf; do
-        [[ -f "$entry" ]] || continue
-        # Remove old resume params and add new ones
-        sed -i "s/ resume=UUID=[^ ]* resume_offset=[^ ]*//g" "$entry"
-        sed -i "s|^options |options resume=UUID=${uuid} resume_offset=${file_offset} |" "$entry"
-    done
-fi
+for entry in /boot/loader/entries/*.conf; do
+    [[ -f "$entry" ]] || continue
+    sed -i "s|^options |options resume=UUID=${uuid} resume_offset=${file_offset} |" "$entry"
+done
 
 # Set kernel resume target; writing resume makes the kernel look for an image
 # at the offset already set.

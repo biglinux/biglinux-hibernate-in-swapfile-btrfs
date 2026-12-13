@@ -13,10 +13,26 @@ fi
 
 # Cleanup on failure
 CLEANUP_NEEDED=false
+clear_resume_parameters() {
+    if [[ -f /boot/grub/grub.cfg ]]; then
+        sed -i 's/resume=UUID=[^ ]* resume_offset=[^ ]* //g' /boot/grub/grub.cfg || return 1
+    fi
+    for entry in /boot/loader/entries/*.conf; do
+        [[ -f "$entry" ]] || continue
+        sed -i "s/ resume=UUID=[^ ]* resume_offset=[^ ]*//g" "$entry" || return 1
+    done
+    echo 0 > /sys/power/resume_offset 2>/dev/null || true
+    echo 0:0 > /sys/power/resume 2>/dev/null || true
+}
 cleanup() {
     if [[ "$CLEANUP_NEEDED" == "true" ]]; then
+        CLEANUP_NEEDED=false
         swapoff "$HIBERNATE_FILE" 2>/dev/null || true
-        rm -f "$HIBERNATE_FILE" 2>/dev/null || true
+        # Parameters left in a boot entry keep the file, so the cleanup at the
+        # next start retries them.
+        if clear_resume_parameters; then
+            rm -f "$HIBERNATE_FILE" 2>/dev/null || true
+        fi
     fi
 }
 trap cleanup ERR EXIT

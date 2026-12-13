@@ -76,19 +76,10 @@ esac
 CLEANUP_NEEDED=true
 swapon "$HIBERNATE_FILE"
 
-# Disable all zram devices to force hibernate image into the swapfile
-for zram_dev in /dev/zram*; do
-    [[ -b "$zram_dev" ]] && swapoff "$zram_dev" 2>/dev/null || true
-done
-
-# Disable daemon swap files to ensure only the hibernate file is used
-for f in "$SWAP_BASE"/[0-9]*; do
-    [[ -e "$f" ]] && swapoff "$f" 2>/dev/null || true
-done
-
-# Get resume parameters
-resume_dev=$(findmnt -n -o SOURCE --target "$SWAP_BASE" | head -1)
-uuid=$(blkid -s UUID -o value "$resume_dev")
+# Every step that can fail comes before other swap is turned off, so a failure
+# leaves the system its swap. --nofsroot drops a btrfs subvolume's [/@swapfile].
+resume_dev=$(findmnt -n --nofsroot -o SOURCE --target "$SWAP_BASE" | head -1)
+uuid=$(blkid -s UUID -o value "$resume_dev") || true
 
 # Get file offset based on filesystem
 case "$FSTYPE" in
@@ -129,9 +120,20 @@ if [[ -d /boot/loader/entries ]]; then
     done
 fi
 
-# Set kernel resume target
-echo "$device_id" > /sys/power/resume
+# Set kernel resume target; writing resume makes the kernel look for an image
+# at the offset already set.
 echo "$file_offset" > /sys/power/resume_offset
+echo "$device_id" > /sys/power/resume
+
+# Disable all zram devices to force hibernate image into the swapfile
+for zram_dev in /dev/zram*; do
+    [[ -b "$zram_dev" ]] && swapoff "$zram_dev" 2>/dev/null || true
+done
+
+# Disable daemon swap files to ensure only the hibernate file is used
+for f in "$SWAP_BASE"/[0-9]*; do
+    [[ -e "$f" ]] && swapoff "$f" 2>/dev/null || true
+done
 
 CLEANUP_NEEDED=false
 echo "Hibernate swap ready: ${HIBERNATE_FILE} ($(( memory_to_hibernate / 1048576 ))M, offset=${file_offset}, fs=${FSTYPE})"

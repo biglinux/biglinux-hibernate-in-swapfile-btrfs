@@ -23,9 +23,7 @@ HIBERNATE_FILE="${SWAP_BASE}/hibernate"
 # Runs at every start: only a resume leaves the file behind.
 [[ -e $HIBERNATE_FILE ]] || exit 0
 
-# Remove hibernate swap file
 swapoff "$HIBERNATE_FILE" 2>/dev/null || true
-rm -f "$HIBERNATE_FILE"
 
 # Clean resume parameters from GRUB
 if [[ -f /boot/grub/grub.cfg ]]; then
@@ -43,6 +41,9 @@ fi
 # Clear live kernel resume parameters to avoid stale references
 echo 0 > /sys/power/resume_offset 2>/dev/null || true
 echo 0:0 > /sys/power/resume 2>/dev/null || true
+
+# Last: the file is what makes the next start retry a cleanup that failed.
+rm -f "$HIBERNATE_FILE"
 
 # Restart daemon to restore normal swap management (zram, swapfiles, etc.)
 systemctl restart systemd-swap.service 2>/dev/null || true

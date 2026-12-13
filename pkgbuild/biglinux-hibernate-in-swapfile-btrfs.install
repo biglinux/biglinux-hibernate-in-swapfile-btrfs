@@ -1,0 +1,10 @@
+# The units are also tied to the sleep services: an upgrade refreshes the links
+# of a system that has them enabled.
+post_upgrade() {
+	for unit in make-swapfile-to-hibernate.service remove-swapfile-to-hibernate.service; do
+		if systemctl is-enabled -q "$unit" 2>/dev/null; then
+			systemctl reenable "$unit"
+		fi
+	done
+	return 0
+}

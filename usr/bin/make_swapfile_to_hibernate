@@ -13,16 +13,34 @@ fi
 
 # Cleanup on failure
 CLEANUP_NEEDED=false
+clear_resume_parameters() {
+    if [[ -f /boot/grub/grub.cfg ]]; then
+        sed -i 's/resume=UUID=[^ ]* resume_offset=[^ ]* //g' /boot/grub/grub.cfg || return 1
+    fi
+    for entry in /boot/loader/entries/*.conf; do
+        [[ -f "$entry" ]] || continue
+        sed -i "s/ resume=UUID=[^ ]* resume_offset=[^ ]*//g" "$entry" || return 1
+    done
+    echo 0 > /sys/power/resume_offset 2>/dev/null || true
+    echo 0:0 > /sys/power/resume 2>/dev/null || true
+}
 cleanup() {
     if [[ "$CLEANUP_NEEDED" == "true" ]]; then
+        CLEANUP_NEEDED=false
         swapoff "$HIBERNATE_FILE" 2>/dev/null || true
-        rm -f "$HIBERNATE_FILE" 2>/dev/null || true
+        # Parameters left in a boot entry keep the file, so the cleanup at the
+        # next start retries them.
+        if clear_resume_parameters; then
+            rm -f "$HIBERNATE_FILE" 2>/dev/null || true
+        fi
     fi
 }
 trap cleanup ERR EXIT
 
-# Prepare a swapfile for hibernation on btrfs, ext4, or xfs
-# Creates a temporary swap file, sets kernel resume parameters, and patches bootloader
+# Prepare a swapfile for hibernation on btrfs, ext4, or xfs: create it, point
+# the kernel and the bootloader at it. zram and the daemon's swap files stay on:
+# systemd never hibernates into zram, and the kernel writes the image to the
+# swap /sys/power/resume names.
 
 # The daemon is the one reader of swap.conf and its drop-ins.
 SWAP_BASE=$(systemd-swap config swapfile_path)
@@ -38,13 +56,30 @@ FSTYPE=$(findmnt -n -o FSTYPE --target "$SWAP_BASE" 2>/dev/null || echo "unknown
 # Ensure swap directory exists
 mkdir -p "$SWAP_BASE"
 
-# Clean any existing hibernate file
-swapoff "$HIBERNATE_FILE" 2>/dev/null || true
-rm -f "$HIBERNATE_FILE"
+# A file left by an earlier hibernation: unlinking it while still a swap would
+# keep its space until a reboot.
+if [[ -e $HIBERNATE_FILE ]]; then
+    if ! swapoff "$HIBERNATE_FILE" 2>/dev/null &&
+        awk -v file="$(realpath "$HIBERNATE_FILE")" '$1 == file {found = 1} END {exit !found}' /proc/swaps; then
+        echo "ERROR: $HIBERNATE_FILE is still in use as swap" >&2
+        exit 1
+    fi
+    # Boot entries may still point at it, the reason it was kept.
+    if ! clear_resume_parameters; then
+        echo "ERROR: could not remove the resume parameters of $HIBERNATE_FILE" >&2
+        exit 1
+    fi
+    rm -f "$HIBERNATE_FILE"
+fi
 
-# Calculate required space: zram used data + kernel image_size with 25% headroom
-zram_used=$(awk '/\/dev\/zram[0-9]/{s+=$4} END{print s+0}' /proc/swaps)
-zram_to_hibernate=$(( zram_used * 1024 ))
+# Required space: the RAM zram holds, which the image keeps as it is, plus the
+# kernel's image_size with 25% headroom.
+zram_to_hibernate=0
+for stat in /sys/block/zram*/mm_stat; do
+    [[ -e $stat ]] || continue
+    read -r _ _ used _ <"$stat"
+    zram_to_hibernate=$(( zram_to_hibernate + used ))
+done
 ram_to_hibernate=$(( $(cat /sys/power/image_size) * 5 / 4 ))
 memory_to_hibernate=$(( zram_to_hibernate + ram_to_hibernate ))
 
@@ -76,19 +111,9 @@ esac
 CLEANUP_NEEDED=true
 swapon "$HIBERNATE_FILE"
 
-# Disable all zram devices to force hibernate image into the swapfile
-for zram_dev in /dev/zram*; do
-    [[ -b "$zram_dev" ]] && swapoff "$zram_dev" 2>/dev/null || true
-done
-
-# Disable daemon swap files to ensure only the hibernate file is used
-for f in "$SWAP_BASE"/[0-9]*; do
-    [[ -e "$f" ]] && swapoff "$f" 2>/dev/null || true
-done
-
-# Get resume parameters
-resume_dev=$(findmnt -n -o SOURCE --target "$SWAP_BASE" | head -1)
-uuid=$(blkid -s UUID -o value "$resume_dev")
+# --nofsroot drops a btrfs subvolume's [/@swapfile].
+resume_dev=$(findmnt -n --nofsroot -o SOURCE --target "$SWAP_BASE" | head -1)
+uuid=$(blkid -s UUID -o value "$resume_dev") || true
 
 # Get file offset based on filesystem
 case "$FSTYPE" in
@@ -113,25 +138,21 @@ if [[ -z "$device_id" ]]; then
     exit 1
 fi
 
-# Patch GRUB if present
+# Point GRUB and systemd-boot at the file, replacing the parameters of an
+# earlier hibernation.
+clear_resume_parameters
 if [[ -f /boot/grub/grub.cfg ]]; then
-    sed -i 's/resume=UUID=[^ ]* resume_offset=[^ ]* //g' /boot/grub/grub.cfg
     sed -i "s|rootflags=|resume=UUID=${uuid} resume_offset=${file_offset} rootflags=|" /boot/grub/grub.cfg
 fi
+for entry in /boot/loader/entries/*.conf; do
+    [[ -f "$entry" ]] || continue
+    sed -i "s|^options |options resume=UUID=${uuid} resume_offset=${file_offset} |" "$entry"
+done
 
-# Patch systemd-boot if present (kernel-install manages entries in /boot/loader/entries/)
-if [[ -d /boot/loader/entries ]]; then
-    for entry in /boot/loader/entries/*.conf; do
-        [[ -f "$entry" ]] || continue
-        # Remove old resume params and add new ones
-        sed -i "s/ resume=UUID=[^ ]* resume_offset=[^ ]*//g" "$entry"
-        sed -i "s|^options |options resume=UUID=${uuid} resume_offset=${file_offset} |" "$entry"
-    done
-fi
-
-# Set kernel resume target
-echo "$device_id" > /sys/power/resume
+# Set kernel resume target; writing resume makes the kernel look for an image
+# at the offset already set.
 echo "$file_offset" > /sys/power/resume_offset
+echo "$device_id" > /sys/power/resume
 
 CLEANUP_NEEDED=false
 echo "Hibernate swap ready: ${HIBERNATE_FILE} ($(( memory_to_hibernate / 1048576 ))M, offset=${file_offset}, fs=${FSTYPE})"

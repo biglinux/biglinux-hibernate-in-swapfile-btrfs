@@ -7,6 +7,23 @@ set -euo pipefail
 
 if [[ "${1:-}" = "enable" ]]; then
 
+    # Lockdown, as under Secure Boot, turns hibernation off in the kernel; a
+    # kernel built without it has no /sys/power/disk.
+    if [[ ! -r /sys/power/disk ]]; then
+        echo "Error: the kernel has no hibernation support" >&2
+        exit 1
+    fi
+    if [[ $(</sys/power/disk) == *'[disabled]'* ]]; then
+        echo "Error: the kernel has hibernation disabled (lockdown, as with Secure Boot)" >&2
+        exit 1
+    fi
+    # Without UEFI, logind wants resume= naming an active swap before a
+    # hibernation starts, and the hibernate file only exists once it has.
+    if [[ ! -d /sys/firmware/efi ]]; then
+        echo "Error: hibernation into a file made on demand needs UEFI" >&2
+        exit 1
+    fi
+
     # Add resume hook to mkinitcpio if not present (handles both HOOKS=() and HOOKS="" syntax)
     if ! grep -qE '^HOOKS=.*\bresume\b' /etc/mkinitcpio.conf; then
         sed -Ei 's/\bfilesystems\b/filesystems resume/' /etc/mkinitcpio.conf
@@ -25,7 +42,8 @@ if [[ "${1:-}" = "enable" ]]; then
     systemctl enable make-swapfile-to-hibernate.service
     systemctl enable remove-swapfile-to-hibernate.service
 
-    echo "Hibernate support enabled"
+    # logind reads the bypass when it starts.
+    echo "Hibernate support enabled; it works after the next restart"
 
 elif [[ "${1:-}" = "disable" ]]; then
 
@@ -54,6 +72,18 @@ elif [[ "${1:-}" = "status" ]]; then
     echo "Hibernate support:"
     echo "  Service: $make_enabled"
     echo "  Resume hook: $resume_hook"
+    if [[ -d /sys/firmware/efi ]]; then
+        echo "  Firmware: UEFI"
+    else
+        echo "  Firmware: BIOS (hibernation needs UEFI)"
+    fi
+    if [[ ! -r /sys/power/disk ]]; then
+        echo "  Kernel: no hibernation support"
+    elif [[ $(</sys/power/disk) == *'[disabled]'* ]]; then
+        echo "  Kernel: hibernation disabled (lockdown)"
+    else
+        echo "  Kernel: hibernation available"
+    fi
 
     # Detect filesystem
     SWAP_BASE=$(systemd-swap config swapfile_path)

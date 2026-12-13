@@ -7,7 +7,12 @@ set -euo pipefail
 
 if [[ "${1:-}" = "enable" ]]; then
 
-    # Lockdown, as under Secure Boot, turns hibernation off in the kernel.
+    # Lockdown, as under Secure Boot, turns hibernation off in the kernel; a
+    # kernel built without it has no /sys/power/disk.
+    if [[ ! -r /sys/power/disk ]]; then
+        echo "Error: the kernel has no hibernation support" >&2
+        exit 1
+    fi
     if [[ $(</sys/power/disk) == *'[disabled]'* ]]; then
         echo "Error: the kernel has hibernation disabled (lockdown, as with Secure Boot)" >&2
         exit 1
@@ -72,7 +77,9 @@ elif [[ "${1:-}" = "status" ]]; then
     else
         echo "  Firmware: BIOS (hibernation needs UEFI)"
     fi
-    if [[ $(</sys/power/disk) == *'[disabled]'* ]]; then
+    if [[ ! -r /sys/power/disk ]]; then
+        echo "  Kernel: no hibernation support"
+    elif [[ $(</sys/power/disk) == *'[disabled]'* ]]; then
         echo "  Kernel: hibernation disabled (lockdown)"
     else
         echo "  Kernel: hibernation available"

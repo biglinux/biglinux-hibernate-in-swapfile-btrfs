@@ -64,6 +64,11 @@ if [[ -e $HIBERNATE_FILE ]]; then
         echo "ERROR: $HIBERNATE_FILE is still in use as swap" >&2
         exit 1
     fi
+    # Boot entries may still point at it, the reason it was kept.
+    if ! clear_resume_parameters; then
+        echo "ERROR: could not remove the resume parameters of $HIBERNATE_FILE" >&2
+        exit 1
+    fi
     rm -f "$HIBERNATE_FILE"
 fi
 

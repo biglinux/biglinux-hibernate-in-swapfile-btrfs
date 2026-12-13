@@ -2,7 +2,7 @@
 
 pkgname=biglinux-hibernate-in-swapfile-btrfs
 pkgdesc="Use hibernate in btrfs fileswap"
-depends=('biglinux-systemd-swap')
+depends=('biglinux-systemd-swap>=26.12.08')
 # makedepends=('')
 # conflicts=('')
 pkgver=$(date +%y.%m.%d)

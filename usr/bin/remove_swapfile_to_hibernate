@@ -13,18 +13,17 @@ fi
 
 # Cleanup after hibernate resume: remove temporary swapfile, restore swap management
 
-# Read swap path from daemon config, fallback to /swapfile
-SWAP_BASE="/swapfile"
-if [[ -f /etc/systemd/swap.conf ]]; then
-    configured_path=$(grep -E '^swapfile_path=' /etc/systemd/swap.conf 2>/dev/null | tail -1 | cut -d= -f2- | tr -d "\"'")
-    [[ -n "$configured_path" ]] && SWAP_BASE="$configured_path"
-fi
+# The daemon is the one reader of swap.conf and its drop-ins.
+SWAP_BASE=$(systemd-swap config swapfile_path)
+SWAP_BASE=${SWAP_BASE#swapfile_path=}
+SWAP_BASE=${SWAP_BASE:-/swapfile}
+[[ $SWAP_BASE == /* ]] || { echo "Error: swapfile_path is not an absolute path: $SWAP_BASE" >&2; exit 1; }
 
 HIBERNATE_FILE="${SWAP_BASE}/hibernate"
+# Runs at every start: only a resume leaves the file behind.
+[[ -e $HIBERNATE_FILE ]] || exit 0
 
-# Remove hibernate swap file
 swapoff "$HIBERNATE_FILE" 2>/dev/null || true
-rm -f "$HIBERNATE_FILE"
 
 # Clean resume parameters from GRUB
 if [[ -f /boot/grub/grub.cfg ]]; then
@@ -42,6 +41,9 @@ fi
 # Clear live kernel resume parameters to avoid stale references
 echo 0 > /sys/power/resume_offset 2>/dev/null || true
 echo 0:0 > /sys/power/resume 2>/dev/null || true
+
+# Last: the file is what makes the next start retry a cleanup that failed.
+rm -f "$HIBERNATE_FILE"
 
 # Restart daemon to restore normal swap management (zram, swapfiles, etc.)
 systemctl restart systemd-swap.service 2>/dev/null || true
